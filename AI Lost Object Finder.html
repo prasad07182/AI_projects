@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI Lost Object Finder</title>
+<style>
+:root{--bg:#f6f7fb;--card:#fff;--ink:#1c2230;--mute:#667085;--line:#e3e6ee;--acc:#4f46e5;--acc-ink:#fff;--ok:#16a34a;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10131a;--card:#1a1f2b;--ink:#eef0f6;--mute:#9aa3b5;--line:#2b3244;--acc:#818cf8;--acc-ink:#10131a;--ok:#4ade80}}
+:root[data-theme="dark"]{--bg:#10131a;--card:#1a1f2b;--ink:#eef0f6;--mute:#9aa3b5;--line:#2b3244;--acc:#818cf8;--acc-ink:#10131a;--ok:#4ade80}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.5rem;margin:0}.sub{color:var(--mute);margin:2px 0 16px}
+nav{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
+nav button{flex:1;min-width:120px;padding:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;font:inherit;cursor:pointer}
+nav button.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+label{display:block;font-size:.85rem;color:var(--mute);margin:10px 0 4px}
+input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+.btn{margin-top:14px;padding:11px 18px;border:0;border-radius:10px;background:var(--acc);color:var(--acc-ink);font:inherit;font-weight:600;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);margin-top:0}
+.row{display:flex;gap:14px;align-items:flex-start}
+.row img,.thumb{width:96px;height:96px;object-fit:cover;border-radius:10px;border:1px solid var(--line);flex:none;background:#fff}
+.bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--acc)}
+.meta{color:var(--mute);font-size:.88rem}
+.note{font-size:.85rem;color:var(--mute);border-left:3px solid var(--acc);padding-left:10px;margin:10px 0}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.tag{display:inline-block;font-size:.75rem;padding:1px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}
+.hide{display:none}
+#prev{width:140px;height:140px;object-fit:cover;border-radius:10px;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><div><h1>🔍 AI Lost Object Finder</h1>
+  <p class="sub">Search found-item reports with a photo. Prototype runs fully in your browser.</p></div>
+  <button class="btn ghost" id="samples">Load sample items</button></div>
+  <nav id="nav">
+    <button data-t="search" class="on">Search</button>
+    <button data-t="report">Report found item</button>
+    <button data-t="db">Database (<span id="count">0</span>)</button>
+  </nav>
+
+  <section id="search">
+    <div class="card">
+      <label>Category</label><select id="sCat"></select>
+      <label>Photo of your lost item</label><input type="file" id="sFile" accept="image/png,image/jpeg">
+      <img id="prev" class="hide" alt="Your photo">
+      <button class="btn" id="go">Find Matching Objects</button>
+    </div>
+    <div id="results"></div>
+  </section>
+
+  <section id="report" class="hide">
+    <div class="card">
+      <label>Item name *</label><input id="rName">
+      <label>Category</label><select id="rCat"></select>
+      <label>Description</label><textarea id="rDesc" rows="2" placeholder="Colour, brand, marks"></textarea>
+      <label>Where was it found? *</label><input id="rLoc">
+      <label>Contact details *</label><input id="rContact" placeholder="Avoid sensitive personal information">
+      <label>Photo *</label><input type="file" id="rFile" accept="image/png,image/jpeg">
+      <button class="btn" id="save">Save report</button>
+      <p id="msg" class="meta"></p>
+    </div>
+  </section>
+
+  <section id="db" class="hide"></section>
+  <p class="note">Results are suggestions, not proof of ownership. Verify an item before claiming it.</p>
+</div>
+
+<script>
+const CATS=["Bottle","Bag","Keys","ID Card","Phone","Wallet","Book","Other"];
+let items=[];
+try{items=JSON.parse(localStorage.getItem("lof_items")||"[]")}catch(e){items=[]}
+const $=id=>document.getElementById(id);
+function persist(){try{localStorage.setItem("lof_items",JSON.stringify(items))}catch(e){}}
+$("sCat").innerHTML='<option>Any</option>'+CATS.map(c=>`<option>${c}</option>`).join("");
+$("rCat").innerHTML=CATS.map(c=>`<option>${c}</option>`).join("");
+
+// ---- tabs
+$("nav").onclick=e=>{const t=e.target.closest("button");if(!t)return;
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b===t));
+  ["search","report","db"].forEach(s=>$(s).classList.toggle("hide",s!==t.dataset.t));
+  if(t.dataset.t==="db")renderDb();};
+
+// ---- image + perceptual hashing (dHash + aHash, 64 bits each)
+function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src})}
+function readFile(f){return new Promise(res=>{const r=new FileReader();r.onload=()=>res(r.result);r.readAsDataURL(f)})}
+function gray(img,w,h){const c=document.createElement("canvas");c.width=w;c.height=h;const x=c.getContext("2d");
+  x.fillStyle="#fff";x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);const d=x.getImageData(0,0,w,h).data,g=[];
+  for(let i=0;i<d.length;i+=4)g.push(.299*d[i]+.587*d[i+1]+.114*d[i+2]);return g}
+function hashes(img){
+  const g9=gray(img,9,8),d=[];
+  for(let y=0;y<8;y++)for(let x=0;x<8;x++)d.push(g9[y*9+x]>g9[y*9+x+1]?1:0);
+  const g8=gray(img,8,8),m=g8.reduce((a,b)=>a+b,0)/64;
+  return{d:d.join(""),a:g8.map(v=>v>m?1:0).join("")}}
+const dist=(a,b)=>{let n=0;for(let i=0;i<a.length;i++)if(a[i]!==b[i])n++;return n};
+const score=(q,h)=>Math.round(Math.max(0,1-((dist(q.d,h.d)+dist(q.a,h.a))/2)/64)*1000)/10;
+function thumb(img){const c=document.createElement("canvas");c.width=c.height=120;const x=c.getContext("2d");
+  const s=Math.min(img.width,img.height),sx=(img.width-s)/2,sy=(img.height-s)/2;
+  x.drawImage(img,sx,sy,s,s,0,0,120,120);return c.toDataURL("image/jpeg",.8)}
+
+async function addItem(o,img){items.push({...o,img:thumb(img),h:hashes(img),at:new Date().toLocaleString()});persist();upd()}
+function upd(){$("count").textContent=items.length}
+
+// ---- report
+$("save").onclick=async()=>{
+  const f=$("rFile").files[0],n=$("rName").value.trim(),l=$("rLoc").value.trim(),c=$("rContact").value.trim();
+  if(!(f&&n&&l&&c)){$("msg").textContent="Please fill the fields marked * and add a photo.";return}
+  await addItem({name:n,cat:$("rCat").value,desc:$("rDesc").value,loc:l,contact:c},await loadImg(await readFile(f)));
+  $("msg").textContent="Report saved. Thank you for helping!";
+  ["rName","rDesc","rLoc","rContact","rFile"].forEach(i=>$(i).value="")};
+
+// ---- search
+let qImg=null;
+$("sFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  const src=await readFile(f);qImg=await loadImg(src);$("prev").src=src;$("prev").classList.remove("hide")};
+$("go").onclick=()=>{
+  const R=$("results");
+  if(!qImg){R.innerHTML='<div class="card">Please upload a photo first.</div>';return}
+  const cat=$("sCat").value,pool=items.filter(i=>cat==="Any"||i.cat===cat);
+  if(!pool.length){R.innerHTML='<div class="card">No items yet in this category. Add some, or use “Load sample items”.</div>';return}
+  const q=hashes(qImg),ranked=pool.map(i=>({i,s:score(q,i.h)})).sort((a,b)=>b.s-a.s).slice(0,5);
+  R.innerHTML="<h3>Possible matches</h3>"+ranked.map(({i,s})=>card(i,s)).join("")};
+const esc=t=>String(t||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function card(i,s){return`<div class="card row"><img src="${i.img}" alt="${esc(i.name)}"><div style="flex:1">
+  <strong>${esc(i.name)}</strong> <span class="tag">${esc(i.cat)}</span>
+  ${s!=null?`<div class="bar"><i style="width:${s}%"></i></div><div class="meta">Visual similarity: ${s}%</div>`:""}
+  <div>${esc(i.desc)||"<em>No description</em>"}</div>
+  <div class="meta">📍 ${esc(i.loc)} · 🕒 ${esc(i.at)}</div>
+  ${s!=null?`<div class="meta">✉️ ${esc(i.contact)}</div>`:""}</div></div>`}
+function renderDb(){$("db").innerHTML=items.length?items.map(i=>card(i,null)).join(""):'<div class="card">The database is empty.</div>'}
+
+// ---- samples (drawn on canvas so no photos are needed)
+function draw(kind){const c=document.createElement("canvas");c.width=c.height=300;const x=c.getContext("2d");
+  x.fillStyle="#ebebeb";x.fillRect(0,0,300,300);
+  const rr=(a,b,w,h,r,f)=>{x.fillStyle=f;x.beginPath();x.roundRect(a,b,w,h,r);x.fill()};
+  if(kind==="bottle"){rr(120,90,60,180,14,"#1e1e1e");rr(140,50,20,40,2,"#3c3c3c")}
+  if(kind==="bag"){rr(60,120,180,140,12,"#1e5aaa");x.strokeStyle="#143c78";x.lineWidth=10;x.beginPath();x.arc(150,125,50,Math.PI,0);x.stroke()}
+  if(kind==="keys"){x.strokeStyle="#969696";x.lineWidth=10;x.beginPath();x.arc(110,150,40,0,7);x.stroke();x.fillStyle="#969696";x.fillRect(150,145,110,15);x.fillRect(230,160,15,30)}
+  if(kind==="idcard"){rr(50,90,200,120,10,"#f0c83c");x.fillStyle="#785a28";x.beginPath();x.arc(95,135,25,0,7);x.fill();x.fillStyle="#5a4614";x.fillRect(135,115,95,10);x.fillRect(135,140,65,10)}
+  return c}
+$("samples").onclick=async()=>{
+  const S=[["Black water bottle","Bottle","Matte black steel bottle","Library, 2nd floor","lib@college.edu","bottle"],
+  ["Blue backpack","Bag","Blue bag with a front pocket","Canteen","9876500001","bag"],
+  ["Key bunch","Keys","Three keys on a ring","Parking lot","9876500002","keys"],
+  ["Student ID card","ID Card","Yellow ID card holder","Seminar hall","office@college.edu","idcard"]];
+  for(const[n,cat,desc,loc,contact,k]of S){const c=draw(k);
+    await addItem({name:n,cat,desc,loc,contact},await loadImg(c.toDataURL()))}
+  renderDb()};
+upd();
+</script>
+</body>
+</html>
